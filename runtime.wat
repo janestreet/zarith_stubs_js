@@ -331,11 +331,18 @@
       (i32.add (i32.const 4) (local.get $nb))
       (i32.and (i32.const -8) (i32.add (i32.const 15) (local.get $nb))))
 
+   (data $deserialize_error "input_value: z (malformed input)")
+
    (func $ml_z_custom_deserialize
       (param $s (ref eq)) (result (ref eq)) (result i32)
       (local $neg i32) (local $nb i32)
       (local.set $neg (call $caml_deserialize_uint_1 (local.get $s)))
       (local.set $nb (call $caml_deserialize_int_4 (local.get $s)))
+      (if (i32.lt_s (local.get $nb) (i32.const 0))
+         (then
+            (call $caml_failwith
+               (array.new_data $string $deserialize_error
+                  (i32.const 0) (i32.const 32)))))
       (call $wrap_bigint
          (call $deserialize (ref.func $caml_deserialize_uint_1) (local.get $s)
             (local.get $neg) (local.get $nb)))

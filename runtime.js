@@ -825,11 +825,9 @@ function caml_zarith_marshal(writer, v, sz) {
   let neg = vn < 0;
   if (neg) vn = -vn;
   let bits = [];
-  while (vn >= 2 ** 32) {
-    bits.push(Number(vn & 0xffffffffn));
-    vn >>= 32n;
-  }
-  bits.push(Number(vn) | 0);
+  let hex = vn.toString(16);
+  for (let k = hex.length; k > 0; k -= 8)
+    bits.push(parseInt(hex.substring(Math.max(0, k - 8), k), 16));
   writer.write(8, neg ? 1 : 0);
   let block = bits.length;
   let len = block * 4;
@@ -854,16 +852,20 @@ function caml_zarith_unmarshal(reader, sz) {
     default: caml_failwith("input_value: z (malformed input)");
   }
   let len = reader.read32u();
-  let x = 0n;
-  for (let i = 0; i < len / 4; i++) {
-    let y = reader.read8u();
-    y |= reader.read8u() << 8
-    y |= reader.read8u() << 16
-    y |= reader.read8u() << 24
-    x |= BigInt.asUintN(32, BigInt(y)) << (BigInt(i) * 32n);
+  // Read exactly [len] bytes, as the native deserializer does, and build the
+  // number in one conversion instead of one full-width shift per word.
+  let bytes = new Array(len);
+  for (let i = 0; i < len; i++) {
+    let b = reader.read8u();
+    if (b === undefined || b !== b) caml_failwith("input_value: z (truncated input)");
+    bytes[i] = b;
   }
+  let hex = "";
+  for (let i = len - 1; i >= 0; i--)
+    hex += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+  let x = hex === "" ? 0n : BigInt("0x" + hex);
   if (negate) x = -x;
-  sz[0] = len + 4;
+  sz[0] = 4 * (1 + ((len + 3) >>> 2));
   return ml_z_normalize(x)
 }
 
@@ -1415,29 +1417,25 @@ function wasm_z_serialize(caml_serialize_int_1, s, z, nb) {
   // minimal number of 32-bit words (in portable-int mode, whole 64-bit limbs
   // are serialized, as on 64-bit native), in which case we pad with zeros.
   if (z < 0) z = -z;
-  for (var i = 0; i < nb / 4; i++) {
-    var x = Number(BigInt.asIntN(32, z));
-    caml_serialize_int_1(s, x);
-    caml_serialize_int_1(s, x >>> 8);
-    caml_serialize_int_1(s, x >>> 16);
-    caml_serialize_int_1(s, x >>> 24);
-    z >>= 32n;
-  }
+  var hex = z.toString(16);
+  for (var i = 0, k = hex.length; i < nb; i++, k -= 2)
+    caml_serialize_int_1(s, k > 0 ? parseInt(hex.substring(Math.max(0, k - 2), k), 16) : 0);
 }
 
 //If: wasm
 //Provides: wasm_z_deserialize
+//Requires: ml_z_normalize
 function wasm_z_deserialize(caml_deserialize_uint_1, s, neg, count) {
-  var z = 0n;
-  for (var i = 0; i < count / 4; i++) {
-    var y = BigInt(caml_deserialize_uint_1(s));
-    y |= BigInt(caml_deserialize_uint_1(s)) << 8n;
-    y |= BigInt(caml_deserialize_uint_1(s)) << 16n;
-    y |= BigInt(caml_deserialize_uint_1(s)) << 24n;
-    z |= y << BigInt(32 * i);
-  };
+  // [count] is checked to be nonnegative on the wasm side.
+  var bytes = new Array(count);
+  for (var i = 0; i < count; i++) bytes[i] = caml_deserialize_uint_1(s);
+  var hex = "";
+  for (var i = count - 1; i >= 0; i--)
+    hex += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+  var z = hex === "" ? 0n : BigInt("0x" + hex);
   if (neg) z = -z;
-  return z;
+  // The value must be canonical: one that fits an OCaml int is an i31.
+  return ml_z_normalize(z);
 }
 
 //If: wasm
