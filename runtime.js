@@ -181,22 +181,25 @@ function ml_z_lognot(z1) {
 
 //external shift_left: t -> int -> t
 //Provides: ml_z_shift_left
-//Requires: ml_z_normalize
+//Requires: ml_z_normalize, caml_invalid_argument
 function ml_z_shift_left(z1, amt) {
+  if (amt < 0) caml_invalid_argument("Z.shift_left: count argument must be positive");
   return ml_z_normalize(BigInt(z1) << BigInt(amt));
 }
 
 //external shift_right: t -> int -> t
 //Provides: ml_z_shift_right
-//Requires: ml_z_normalize
+//Requires: ml_z_normalize, caml_invalid_argument
 function ml_z_shift_right(z1, amt) {
+  if (amt < 0) caml_invalid_argument("Z.shift_right: count argument must be positive");
   return ml_z_normalize(BigInt(z1) >> BigInt(amt));
 }
 
 //external shift_right_trunc: t -> int -> t
 //Provides: ml_z_shift_right_trunc
-//Requires: ml_z_normalize
+//Requires: ml_z_normalize, caml_invalid_argument
 function ml_z_shift_right_trunc(z1, z2) {
+  if (z2 < 0) caml_invalid_argument("Z.shift_right_trunc: count argument must be positive");
   return ml_z_normalize(BigInt(z1) / (1n << BigInt(z2)));
 }
 
@@ -314,12 +317,12 @@ function ml_z_to_nativeint(z1) { return ml_z_to_int(z1) }
 
 //external format: string -> t -> string
 //Provides: ml_z_format
-//Requires: caml_jsbytes_of_string, caml_failwith, caml_string_of_jsbytes
+//Requires: caml_jsbytes_of_string, caml_invalid_argument, caml_string_of_jsbytes
 //Requires: jsoo_z_format
 function ml_z_format(fmt, z1) {
   fmt = caml_jsbytes_of_string(fmt);
   let res = jsoo_z_format(fmt, BigInt(z1));
-  if (res === -1) caml_failwith("Unsupported format '" + fmt + "'");
+  if (res === -1) caml_invalid_argument("Z.format: invalid format");
   return caml_string_of_jsbytes(res);
 }
 
@@ -329,12 +332,13 @@ function ml_z_format(fmt, z1) {
 //Requires: caml_invalid_argument
 function ml_z_of_substring_base(base, s, pos, len) {
   s = caml_jsbytes_of_string(s);
-  if (pos != 0 || len != s.length) {
-    if (s.length - pos < len) {
-      caml_invalid_argument("Z.of_substring_base: invalid offset or length");
-    }
-    s = s.slice(pos, pos + len);
+  if (pos < 0 || len < 0 || s.length - pos < len) {
+    caml_invalid_argument("Z.of_substring_base: invalid offset or length");
   }
+  if (base != 0 && (base < 2 || base > 16)) {
+    caml_invalid_argument("Z.of_substring_base: base must be between 2 and 16");
+  }
+  if (pos != 0 || len != s.length) s = s.slice(pos, pos + len);
   let res = jsoo_z_of_js_string_base(base, s);
   if (res === null) caml_invalid_argument("Z.of_substring_base: invalid digit");
   return res;
