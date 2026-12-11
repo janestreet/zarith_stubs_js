@@ -1185,12 +1185,19 @@ function jsoo_z_of_js_string_base(base, s) {
   if (s[i] == '_') return null;
   s = s.replace(/_/g, '');
   if (s == '-' || s == '') s = '0';
+  var digits = s.substring(i);
+  for (var j = 0; j < digits.length; j++) {
+    if (digit(digits.charCodeAt(j)) >= base) return null;
+  }
+  // BigInt's own parser is subquadratic; a digit-by-digit loop is quadratic.
+  var prefix = base == 10 ? "" : base == 16 ? "0x" : base == 8 ? "0o" : base == 2 ? "0b" : null;
   var res = 0n;
-  var base2 = BigInt(base);
-  for (; i < s.length; i++) {
-    var c = digit(s.charCodeAt(i));
-    if (c >= base) return null;
-    res = res * base2 + BigInt(c)
+  if (digits === "") res = 0n;
+  else if (prefix !== null) res = BigInt(prefix + digits);
+  else {
+    var base2 = BigInt(base);
+    for (var j = 0; j < digits.length; j++)
+      res = res * base2 + BigInt(digit(digits.charCodeAt(j)));
   }
   if (negative) res = -res;
   return ml_z_normalize(res);
@@ -1223,9 +1230,12 @@ function jsoo_z_to_bits(z1, pad) {
   z1 = BigInt(z1);
   if (z1 < 0) z1 = -z1;
   var res = "";
-  while (z1 != 0) {
-    res += String.fromCharCode(Number(z1 & 255n));
-    z1 >>= 8n;
+  if (z1 != 0n) {
+    // One conversion to hex instead of one full-width shift per byte.
+    var hex = z1.toString(16);
+    if (hex.length & 1) hex = "0" + hex;
+    for (var k = hex.length; k > 0; k -= 2)
+      res += String.fromCharCode(parseInt(hex.substring(k - 2, k), 16));
   }
   while (res.length % pad != 0) {
     res += String.fromCharCode(0);
@@ -1236,12 +1246,12 @@ function jsoo_z_to_bits(z1, pad) {
 //Provides: jsoo_z_of_bits const
 //Requires: ml_z_normalize
 function jsoo_z_of_bits(s) {
-  var r = 0n;
+  var hex = "";
   for (var i = s.length - 1; i >= 0; i--) {
     var d = s.charCodeAt(i);
-    r = (r << 8n) + BigInt(d);
+    hex += (d < 16 ? "0" : "") + d.toString(16);
   }
-  return ml_z_normalize(r);
+  return ml_z_normalize(hex === "" ? 0n : BigInt("0x" + hex));
 }
 
 //Provides: jsoo_z_gcdext_intern
