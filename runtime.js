@@ -392,17 +392,36 @@ function ml_z_gcd(z1, z2) {
   return ml_z_normalize(c === 1n ? a : a * c);
 }
 
+// The functions below that look at every bit or every 32-bit word of a
+// nonnegative BigInt read it once through [toString(16)] (linear for a
+// power-of-two radix) rather than shifting it a bit or a word at a time, which
+// allocates a new BigInt per step and is quadratic in the size of [z].
+
+//Provides: jsoo_z_numbits_abs const
+function jsoo_z_numbits_abs(z) {
+  // [z] a nonnegative BigInt: the n with 2^{n-1} <= z < 2^n (0 for 0)
+  if (z === 0n) return 0;
+  let s = z.toString(16);
+  return 4 * (s.length - 1) + (32 - Math.clz32(parseInt(s[0], 16)));
+}
+
+//Provides: jsoo_z_words32_abs const
+function jsoo_z_words32_abs(z) {
+  // [z] a nonnegative BigInt: its 32-bit words, least significant first, as
+  // unsigned numbers ([0] for 0)
+  let s = z.toString(16);
+  let words = [];
+  for (let e = s.length; e > 0; e -= 8)
+    words.push(parseInt(s.slice(Math.max(0, e - 8), e), 16));
+  return words;
+}
+
 //external numbits: t -> int
 //Provides: ml_z_numbits const
+//Requires: jsoo_z_numbits_abs
 function ml_z_numbits(z1) {
   if (z1 < 0) z1 = -z1;
-  let n = 0;
-  let upperBound = 1n;
-  while (upperBound <= z1) {
-    n += 1;
-    upperBound = upperBound << 1n;
-  }
-  return n; // 2^{n-1} <= |x| < 2^n
+  return jsoo_z_numbits_abs(BigInt(z1)); // 2^{n-1} <= |x| < 2^n
 }
 
 //external fits_int: t -> bool
@@ -476,20 +495,19 @@ function ml_z_pow(z1, i1) {
 
 //external hash: t -> int
 //Provides: ml_z_hash const
-//Requires: caml_hash_mix_int
+//Requires: caml_hash_mix_int, jsoo_z_words32_abs
 function ml_z_hash(z1) {
   let z1n = BigInt(z1);
   let neg = z1n < 0;
   if (neg) z1n = -z1n;
 
-  let acc = 0, len = 1;
-  let left = z1n;
-  while (left >= 2 ** 32) {
-    acc = caml_hash_mix_int(acc, Number(left & 0xffffffffn));
-    left >>= 32n;
-    len += 1;
+  let acc = 0;
+  let words = jsoo_z_words32_abs(z1n);
+  let len = words.length;
+  for (let i = 0; i < len - 1; i++) {
+    acc = caml_hash_mix_int(acc, words[i]);
   }
-  acc = caml_hash_mix_int(acc, Number(left) | 0);
+  acc = caml_hash_mix_int(acc, words[len - 1] | 0);
   if (len % 2 !== 0) {
     acc = caml_hash_mix_int(acc, 0);
   }
@@ -768,6 +786,7 @@ function ml_z_sqrt_rem(z) {
 
 //external trailing_zeros: t -> int
 //Provides: ml_z_trailing_zeros const
+//Requires: jsoo_z_numbits_abs
 function ml_z_trailing_zeros(z) {
   if (z == 0) {
     // max_int in 32bit
@@ -775,10 +794,8 @@ function ml_z_trailing_zeros(z) {
   }
   if (z < 0) z = -z;
   let zn = BigInt(z);
-  let i = 0;
-  zn = (zn ^ (zn - 1n)) >> 1n;
-  for (i = 0; zn !== 0n; i++) zn >>= 1n;
-  return i;
+  // the lowest set bit of zn, alone
+  return jsoo_z_numbits_abs(zn & -zn) - 1;
 }
 
 //external popcount: t -> int
@@ -802,13 +819,12 @@ function ml_z_hamdist(z1, z2) {
 
 //external size: t -> int
 //Provides: ml_z_size const
+//Requires: jsoo_z_numbits_abs
 function ml_z_size(z1) {
   // Claim to be a 32-bit architecture.
   if (z1 < 0) z1 = -z1;
-  let z1n = BigInt(z1);
-  let len = 1;
-  while (z1n >= 2 ** 32) { len += 1; z1n >>= 32n; }
-  return len | 0;
+  let len = Math.ceil(jsoo_z_numbits_abs(BigInt(z1)) / 32);
+  return Math.max(len, 1) | 0;
 }
 
 //external divexact: t -> t -> t
@@ -1198,17 +1214,17 @@ function jsoo_z_of_js_string_base(base, s) {
 
 //If: wasm
 //Provides: wasm_z_hash const
+//Requires: jsoo_z_words32_abs
 function wasm_z_hash(caml_hash_mix_int, z1) {
   z1 = BigInt(z1);
   var neg = z1 < 0;
   if (neg) z1 = - z1;
-  var i = 0;
+  var words = z1 === 0n ? [] : jsoo_z_words32_abs(z1);
+  var i = words.length;
   var acc = 0;
-  while (z1) {
-    i++;
-    acc = caml_hash_mix_int(acc, Number(BigInt.asIntN(32, z1)));
-    z1 >>= 32n;
-  };
+  for (var k = 0; k < i; k++) {
+    acc = caml_hash_mix_int(acc, words[k] | 0);
+  }
   if (i & 1) acc = caml_hash_mix_int(acc, 0);
   if (neg) acc++;
   return acc;
@@ -1294,8 +1310,12 @@ function jsoo_z_invert(a, n) {
 //Provides: jsoo_z_popcount
 function jsoo_z_popcount(z) {
   if (z < 0) return -1;
-  for (var i = 0; z != 0n; i++) {
-    z = z & (z - 1n);
+  // the set bits of each hexadecimal digit
+  var s = BigInt(z).toString(16);
+  var i = 0;
+  for (var k = 0; k < s.length; k++) {
+    var d = parseInt(s[k], 16);
+    i += (d & 1) + ((d >> 1) & 1) + ((d >> 2) & 1) + (d >> 3);
   }
   return i;
 }
