@@ -532,6 +532,7 @@ function ml_z_powm_sec(z1, z2, z3) {
 //Provides: ml_z_root
 //Requires: ml_z_normalize, ml_z_numbits, caml_invalid_argument
 function ml_z_root(z, i) {
+  if (i <= 0) caml_invalid_argument("Z.root: exponent must be positive");
   if ((typeof i === "bigint" ? i % 2n === 0n : i % 2 === 0) && z < 0) {
     caml_invalid_argument("Z.root: even root of a negative number");
   }
@@ -541,6 +542,8 @@ function ml_z_root(z, i) {
   }
   z = BigInt(z);
   i = BigInt(i);
+  // The root of a negative number (odd [i]) truncates towards zero, as GMP's.
+  if (z < 0n) return ml_z_normalize(-BigInt(ml_z_root(-z, i)));
   var log2z = ml_z_numbits(z);
   var i_minus_1 = i - 1n;
   // Start with an upper bound of the root
@@ -561,6 +564,7 @@ function ml_z_root(z, i) {
 //Provides: ml_z_rootrem
 //Requires: ml_z_root, ml_z_normalize, caml_invalid_argument
 function ml_z_rootrem(z, i) {
+  if (i <= 0) caml_invalid_argument("Z.rootrem: exponent must be positive");
   if (i % 2 === 0 && z < 0) {
     caml_invalid_argument("Z.rootrem: even root of a negative number");
   }
